@@ -3,15 +3,15 @@ import AssignmentsDao from "./dao.js";
 export default function AssignmentsRoutes(app, db) {
   const dao = AssignmentsDao(db);
 
-  const findAssignmentsByCourse = (req, res) => {
+  const findAssignmentsByCourse = async (req, res) => {
     const { courseId } = req.params;
-    const assignments = dao.findAssignmentsByCourse(courseId);
+    const assignments = await dao.findAssignmentsByCourse(courseId);
     res.json(assignments);
   };
 
-  const findAssignmentById = (req, res) => {
+  const findAssignmentById = async (req, res) => {
     const { assignmentId } = req.params;
-    const assignment = dao.findAssignmentById(assignmentId);
+    const assignment = await dao.findAssignmentById(assignmentId);
     if (!assignment) {
       res.sendStatus(404);
       return;
@@ -19,18 +19,21 @@ export default function AssignmentsRoutes(app, db) {
     res.json(assignment);
   };
 
-  const createAssignmentForCourse = (req, res) => {
+  const createAssignmentForCourse = async (req, res) => {
     const { courseId } = req.params;
-    const newAssignment = dao.createAssignment({
+    const newAssignment = await dao.createAssignment({
       ...req.body,
       course: courseId,
     });
     res.json(newAssignment);
   };
 
-  const updateAssignment = (req, res) => {
+  const updateAssignment = async (req, res) => {
     const { assignmentId } = req.params;
-    const updatedAssignment = dao.updateAssignment(assignmentId, req.body);
+    const updatedAssignment = await dao.updateAssignment(
+      assignmentId,
+      req.body,
+    );
     if (!updatedAssignment) {
       res.sendStatus(404);
       return;
@@ -38,10 +41,10 @@ export default function AssignmentsRoutes(app, db) {
     res.json(updatedAssignment);
   };
 
-  const deleteAssignment = (req, res) => {
+  const deleteAssignment = async (req, res) => {
     const { assignmentId } = req.params;
-    const deleted = dao.deleteAssignment(assignmentId);
-    if (!deleted) {
+    const deleted = await dao.deleteAssignment(assignmentId);
+    if (!deleted?.deletedCount) {
       res.sendStatus(404);
       return;
     }
