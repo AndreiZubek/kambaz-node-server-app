@@ -78,7 +78,7 @@ const buildQuiz = (quiz, courseId) => {
     timeLimit: Number(quiz.timeLimit ?? 20),
     multipleAttempts: Boolean(quiz.multipleAttempts),
     howManyAttempts: Number(quiz.howManyAttempts ?? 1),
-    showCorrectAnswers: quiz.showCorrectAnswers || "AFTER_SUBMISSION",
+    showCorrectAnswers: quiz.showCorrectAnswers || "Immediately",
     accessCode: quiz.accessCode || "",
     oneQuestionAtATime:
       quiz.oneQuestionAtATime === undefined
