@@ -1,4 +1,6 @@
 import { v4 as uuidv4 } from "uuid";
+import quizModel from "./model.js";
+import attemptModel from "./attemptModel.js";
 
 const FACULTY_ROLES = ["FACULTY", "TA", "ADMIN"];
 
@@ -128,68 +130,57 @@ const gradeQuestion = (question, answerValue) => {
   };
 };
 
-export default function QuizzesDao(db) {
-  function findQuizzesForCourse(courseId, role) {
-    return db.quizzes
-      .filter((quiz) => quiz.course === courseId)
-      .filter((quiz) => {
-        if (FACULTY_ROLES.includes(role)) return true;
-        return quiz.published;
-      });
-  }
-
-  function findQuizById(quizId) {
-    return db.quizzes.find((quiz) => quiz._id === quizId);
-  }
-
-  function createQuiz(courseId, quiz) {
-    const newQuiz = buildQuiz(quiz, courseId);
-    db.quizzes = [...db.quizzes, newQuiz];
-    return newQuiz;
-  }
-
-  function updateQuiz(quizId, updates) {
-    const quiz = findQuizById(quizId);
-    if (!quiz) {
-      return null;
+export default function QuizzesDao() {
+  async function findQuizzesForCourse(courseId, role) {
+    const filter = { course: courseId };
+    if (!FACULTY_ROLES.includes(role)) {
+      filter.published = true;
     }
+    return quizModel.find(filter).sort({ availableDate: 1 });
+  }
 
-    const newQuiz = buildQuiz({ ...quiz, ...updates }, quiz.course);
+  async function findQuizById(quizId) {
+    return quizModel.findById(quizId);
+  }
+
+  async function createQuiz(courseId, quiz) {
+    const newQuiz = buildQuiz(quiz, courseId);
+    return quizModel.create(newQuiz);
+  }
+
+  async function updateQuiz(quizId, updates) {
+    const quiz = await findQuizById(quizId);
+    if (!quiz) return null;
+
+    const newQuiz = buildQuiz({ ...quiz.toObject(), ...updates }, quiz.course);
     Object.assign(quiz, newQuiz, { _id: quiz._id, course: quiz.course });
+    await quiz.save();
     return quiz;
   }
 
-  function deleteQuiz(quizId) {
-    const exists = db.quizzes.some((quiz) => quiz._id === quizId);
-    db.quizzes = db.quizzes.filter((quiz) => quiz._id !== quizId);
-    db.quizAttempts = db.quizAttempts.filter(
-      (attempt) => attempt.quiz !== quizId,
-    );
-    return exists;
+  async function deleteQuiz(quizId) {
+    const result = await quizModel.deleteOne({ _id: quizId });
+    await attemptModel.deleteMany({ quiz: quizId });
+    return result.deletedCount > 0;
   }
 
-  function addQuestion(quizId, question) {
-    const quiz = findQuizById(quizId);
-    if (!quiz) {
-      return null;
-    }
+  async function addQuestion(quizId, question) {
+    const quiz = await findQuizById(quizId);
+    if (!quiz) return null;
     const newQuestion = createQuestion(question);
-    quiz.questions = [...(quiz.questions || []), newQuestion];
+    quiz.questions.push(newQuestion);
     quiz.points = computeTotalPoints(quiz.questions);
+    await quiz.save();
     return newQuestion;
   }
 
-  function updateQuestion(quizId, questionId, updates) {
-    const quiz = findQuizById(quizId);
-    if (!quiz) {
-      return null;
-    }
+  async function updateQuestion(quizId, questionId, updates) {
+    const quiz = await findQuizById(quizId);
+    if (!quiz) return null;
     const existing = (quiz.questions || []).find((q) => q._id === questionId);
-    if (!existing) {
-      return null;
-    }
+    if (!existing) return null;
     const nextQuestion = createQuestion({
-      ...existing,
+      ...(existing.toObject ? existing.toObject() : existing),
       ...updates,
       _id: questionId,
     });
@@ -197,14 +188,13 @@ export default function QuizzesDao(db) {
       q._id === questionId ? nextQuestion : q,
     );
     quiz.points = computeTotalPoints(quiz.questions);
+    await quiz.save();
     return nextQuestion;
   }
 
-  function deleteQuestion(quizId, questionId) {
-    const quiz = findQuizById(quizId);
-    if (!quiz) {
-      return false;
-    }
+  async function deleteQuestion(quizId, questionId) {
+    const quiz = await findQuizById(quizId);
+    if (!quiz) return false;
     const exists = (quiz.questions || []).some(
       (question) => question._id === questionId,
     );
@@ -212,33 +202,32 @@ export default function QuizzesDao(db) {
       (question) => question._id !== questionId,
     );
     quiz.points = computeTotalPoints(quiz.questions);
+    await quiz.save();
     return exists;
   }
 
-  function setPublished(quizId, published) {
-    const quiz = findQuizById(quizId);
-    if (!quiz) {
-      return null;
-    }
+  async function setPublished(quizId, published) {
+    const quiz = await findQuizById(quizId);
+    if (!quiz) return null;
     quiz.published = Boolean(published);
+    await quiz.save();
     return quiz;
   }
 
-  function findAttemptsForUser(quizId, userId) {
-    return db.quizAttempts
-      .filter((attempt) => attempt.quiz === quizId && attempt.user === userId)
-      .sort(
-        (a, b) =>
-          new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime(),
-      );
+  async function findAttemptsForUser(quizId, userId) {
+    return attemptModel
+      .find({ quiz: quizId, user: userId })
+      .sort({ submittedAt: -1 });
   }
 
-  function findLastAttemptForUser(quizId, userId) {
-    return findAttemptsForUser(quizId, userId)[0] || null;
+  async function findLastAttemptForUser(quizId, userId) {
+    return attemptModel
+      .findOne({ quiz: quizId, user: userId })
+      .sort({ submittedAt: -1 });
   }
 
-  function canSubmitAttempt(quiz, userId) {
-    const attempts = findAttemptsForUser(quiz._id, userId);
+  async function canSubmitAttempt(quiz, userId) {
+    const attempts = await findAttemptsForUser(quiz._id, userId);
     const maxAttempts = quiz.multipleAttempts
       ? Number(quiz.howManyAttempts || 1)
       : 1;
@@ -270,26 +259,18 @@ export default function QuizzesDao(db) {
     };
   }
 
-  function submitAttempt(quizId, userId, answers = []) {
-    const quiz = findQuizById(quizId);
-    if (!quiz) {
-      return { error: "QUIZ_NOT_FOUND" };
-    }
-    if (!quiz.published) {
-      return { error: "QUIZ_UNPUBLISHED" };
-    }
-    if (!isQuizAvailable(quiz)) {
-      return { error: "QUIZ_UNAVAILABLE" };
-    }
-    if (!canSubmitAttempt(quiz, userId)) {
-      return { error: "ATTEMPTS_EXHAUSTED" };
-    }
+  async function submitAttempt(quizId, userId, answers = []) {
+    const quiz = await findQuizById(quizId);
+    if (!quiz) return { error: "QUIZ_NOT_FOUND" };
+    if (!quiz.published) return { error: "QUIZ_UNPUBLISHED" };
+    if (!isQuizAvailable(quiz)) return { error: "QUIZ_UNAVAILABLE" };
+    if (!(await canSubmitAttempt(quiz, userId))) return { error: "ATTEMPTS_EXHAUSTED" };
 
     const graded = gradeQuizAttempt(quiz, answers);
-    const existingAttempts = findAttemptsForUser(quizId, userId);
+    const existingAttempts = await findAttemptsForUser(quizId, userId);
     const attemptNumber = existingAttempts.length + 1;
 
-    const attempt = {
+    const attempt = await attemptModel.create({
       _id: uuidv4(),
       quiz: quizId,
       user: userId,
@@ -299,9 +280,8 @@ export default function QuizzesDao(db) {
       score: graded.score,
       pointsPossible: graded.pointsPossible,
       submittedAt: new Date().toISOString(),
-    };
+    });
 
-    db.quizAttempts = [...db.quizAttempts, attempt];
     return {
       attempt,
       remainingAttempts: Math.max(
@@ -312,11 +292,9 @@ export default function QuizzesDao(db) {
     };
   }
 
-  function previewAttempt(quizId, answers = []) {
-    const quiz = findQuizById(quizId);
-    if (!quiz) {
-      return { error: "QUIZ_NOT_FOUND" };
-    }
+  async function previewAttempt(quizId, answers = []) {
+    const quiz = await findQuizById(quizId);
+    if (!quiz) return { error: "QUIZ_NOT_FOUND" };
     const graded = gradeQuizAttempt(quiz, answers);
     return {
       attempt: {
